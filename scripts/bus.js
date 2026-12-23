@@ -133,6 +133,23 @@ function arreglarNombre(t) {
     .trim();
 }
 
+// Lo publicado la vez anterior (null si no hay o no se puede leer)
+function leerPrevio(ruta) {
+  try {
+    const d = JSON.parse(fs.readFileSync(ruta, 'utf8'));
+    return Array.isArray(d.paradas) && d.paradas.length ? d : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// Cuantas paradas tiene cada linea
+function paradasPorLinea(listas) {
+  const n = {};
+  for (const lista of listas) for (const l of lista) n[l] = (n[l] || 0) + 1;
+  return n;
+}
+
 // ---------- programa ----------
 
 async function main() {
@@ -261,6 +278,22 @@ async function main() {
       const s = aSegundos(p.hora);
       for (const f of v.fechas) (pp.salidas[f] || (pp.salidas[f] = [])).push([s, linea.clave, destino]);
     });
+  }
+
+  // Guarda contra archivos incompletos de T-mobilitat (23/12/2026): a veces el GTFS llega sin
+  // parte de Moventis y desaparecen paradas. Si alguna linea pierde mas de una cuarta parte de
+  // sus paradas, se deja lo publicado. Pasados 7 dias se acepta lo nuevo (el cambio es de verdad)
+  const previo = leerPrevio(path.join(SALIDA, 'paradas.json'));
+  if (previo) {
+    const antes = paradasPorLinea(previo.paradas.map((p) => p.l));
+    const ahora = paradasPorLinea(Object.values(porParada).map((pp) => [...pp.lineas]));
+    const faltan = Object.keys(antes).filter((l) => (ahora[l] || 0) < antes[l] * 0.75);
+    const dias = (Date.now() - Date.parse(previo.generado)) / 86400000;
+    if (faltan.length && dias < 7) {
+      console.log('::warning::GTFS incompleto. Lineas con paradas de menos:', faltan.join(', '));
+      console.log('Se conserva el horario del', previo.generado);
+      return;
+    }
   }
 
   // 8) Escribir
